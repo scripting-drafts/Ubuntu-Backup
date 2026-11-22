@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.3.32 - 2026-11-22
+- Maintenance release to align package tracking with the Release Board.
+
 ## v1.3.31 - 2026-11-17
 - Reduce the Backup/Restore process-window default to 720x420.
 
