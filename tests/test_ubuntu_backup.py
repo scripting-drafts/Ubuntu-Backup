@@ -836,20 +836,22 @@ class FrontendPackageTests(unittest.TestCase):
 
 class ReleaseCompatibilityTests(unittest.TestCase):
     def test_release_tuple_handles_point_releases(self):
-        self.assertEqual(backup.release_tuple("26.10"), (26, 10))
+        self.assertEqual(backup.release_tuple("26.04"), (26, 4))
         self.assertEqual(backup.release_tuple("26.04.1"), (26, 4))
         self.assertIsNone(backup.release_tuple(""))
         self.assertIsNone(backup.release_tuple("unknown"))
 
-    def test_supported_range_includes_intermediate_and_2610(self):
-        for version in ("22.04", "24.04", "24.10", "25.04", "25.10", "26.04", "26.10"):
+    def test_supported_range_includes_intermediate_releases(self):
+        for version in ("22.04", "24.04", "24.10", "25.04", "25.10", "26.04"):
             result = backup.release_support({"VERSION_ID": version,
                                              "UBUNTU_CODENAME": "test"})
             self.assertTrue(result["supported"], version)
+
+    def test_stonking_is_outside_the_supported_range(self):
         result = backup.release_support({"VERSION_ID": "26.10",
                                          "UBUNTU_CODENAME": "stonking"})
-        self.assertEqual(result["name"], "Stonking Stingray")
-        self.assertEqual(result["tested_through"], "26.10")
+        self.assertFalse(result["supported"])
+        self.assertEqual(result["tested_through"], "26.04")
 
     def test_releases_outside_the_range_warn(self):
         self.assertFalse(backup.release_support({"VERSION_ID": "20.04"})["supported"])

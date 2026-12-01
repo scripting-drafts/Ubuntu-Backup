@@ -72,11 +72,9 @@ SUPPORTED_RELEASES = {
               "standard_support": "2026-07", "eol": "2026-07"},
     "26.04": {"codename": "resolute", "name": "Resolute Raccoon",
               "standard_support": "2031-05", "eol": "2041-04"},
-    "26.10": {"codename": "stonking", "name": "Stonking Stingray",
-              "standard_support": "2027-07", "eol": "2027-07"},
 }
 MIN_SUPPORTED_RELEASE = "22.04"
-MAX_SUPPORTED_RELEASE = "26.10"
+MAX_SUPPORTED_RELEASE = "26.04"
 CONFIG_DATA_DIRS = {"cache", "caches", "gpucache", "code cache", "cacheddata", "cachedextensions", "cachedextensionvsixs",
                     "crash reports", "crashpad", "logs", "history", "workspacestorage", "globalstorage",
                     "indexeddb", "local storage", "session storage", "service worker", "blob_storage",

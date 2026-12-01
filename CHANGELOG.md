@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.3.34 - 2026-12-01
+- Drop Ubuntu 26.10 Stonking Stingray from the supported release range.
+  Tested support now ends at Ubuntu 26.04 Resolute Raccoon.
+
 ## v1.3.33 - 2026-12-01
 - Bound the diagnostic log to 16 MiB total using rotating 4 MiB segments.
 - Exclude runtime data trees such as `triage`, `evidence`, `dist-logs`,

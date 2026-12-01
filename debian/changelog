@@ -1,3 +1,10 @@
+ubuntu-backup (1.3.34) jammy; urgency=medium
+
+  * Drop Ubuntu 26.10 Stonking Stingray from the supported release range;
+    tested support now ends at Ubuntu 26.04 Resolute Raccoon.
+
+ -- Gerard Sala <creative.gsp@gmail.com>  Tue, 01 Dec 2026 20:00:00 +0100
+
 ubuntu-backup (1.3.33) jammy; urgency=medium
 
   * Bound the diagnostic log to 16 MiB total with 4 MiB rotating segments.

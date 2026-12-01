@@ -31,7 +31,7 @@ The tool also provides package scanning as part of the backup workflow and an op
 
 The installer expects:
 
-- Ubuntu **22.04 through 26.10** (it warns when run outside this range).
+- Ubuntu **22.04 through 26.04** (it warns when run outside this range).
 - Python 3.
 - GTK 3 and the Python GObject bindings.
 - Ayatana AppIndicator support for the tray integration.
