@@ -827,7 +827,10 @@ static void publish_object(int fd, char *temporary, const char *sha256, uint64_t
     }
     close(fd);
     ensure_dir(shard, 0700);
-    if (!options.stage && !shard_existed) {
+    if (!shard_existed) {
+        /* Hand the shard directory to the backup owner as soon as it exists.
+           A killed capture must not strand root-owned directories that block
+           the owner from removing the disposable stage tree. */
         maybe_chown_path(shard);
     }
     bool created = publish_with_rename(temporary, destination);

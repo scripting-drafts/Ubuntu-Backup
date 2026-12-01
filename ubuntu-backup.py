@@ -79,7 +79,9 @@ MIN_SUPPORTED_RELEASE = "22.04"
 MAX_SUPPORTED_RELEASE = "26.10"
 CONFIG_DATA_DIRS = {"cache", "caches", "gpucache", "code cache", "cacheddata", "cachedextensions", "cachedextensionvsixs",
                     "crash reports", "crashpad", "logs", "history", "workspacestorage", "globalstorage",
-                    "indexeddb", "local storage", "session storage", "service worker", "blob_storage"}
+                    "indexeddb", "local storage", "session storage", "service worker", "blob_storage",
+                    "triage", "evidence", "dist-logs", "test-results", "playwright-report",
+                    "artifacts", "coverage", "var"}
 KIT_FILES = ("README.md", ".gitignore", "backup.sh", "deploy.sh", "restore.sh",
              "install-backup-timer.sh", "configure-backup-drive.sh", "capture-root-configs.sh",
              "ubuntu-backup.py", "config", "scripts", "tests")
@@ -1533,6 +1535,14 @@ def collect_inventory(destination, config, report):
         report["warnings"].append("APT package inventory incomplete; code and configuration capture continues.")
 
 
+def config_limit_error(source=None):
+    message = (f"Selected configurations exceed the {MAX_TOTAL // (1024 ** 3)} GiB safety limit; "
+               "review the cache/data exclusions.")
+    if source is not None:
+        message += f" Limit reached at: {source}"
+    return ConfigError(message)
+
+
 def copy_large_selection(source, destination, info, report, executable):
     """Copy a large configuration file with bounded memory."""
     if info.st_size > MAX_FILE:
@@ -1569,9 +1579,7 @@ def copy_large_selection(source, destination, info, report, executable):
             raise
     if report["bytes_captured"] + total > MAX_TOTAL:
         temporary.unlink(missing_ok=True)
-        raise ConfigError(
-            f"Selected configurations exceed the {MAX_TOTAL // (1024 ** 3)} GiB safety limit; "
-            "review excluded application data.")
+        raise config_limit_error(source)
     os.replace(temporary, destination)
     report["bytes_captured"] += total
     report.setdefault("large_files", []).append(str(source))
@@ -1629,7 +1637,7 @@ def copy_selection(source, destination, relative, config, report, system=False, 
             return
         report["bytes_captured"] += len(data)
         if report["bytes_captured"] > MAX_TOTAL:
-            raise ConfigError("Selected configurations exceed the 1 GiB safety limit; review the cache/data exclusions.")
+            raise config_limit_error(source)
         write(destination, data, executable=bool(info.st_mode & 0o111))
     except FileNotFoundError:
         return
@@ -6850,17 +6858,46 @@ def _status_history(state, message, result=None, at=None):
                 lock.close()
 
 
-LOG_SEGMENT_BYTES = 16 * 1024 * 1024
+LOG_SEGMENT_BYTES = 4 * 1024 * 1024
 LOG_SEGMENTS = 4
+LOG_TOTAL_BYTES = LOG_SEGMENT_BYTES * LOG_SEGMENTS
 
 
 class RotatingLog:
+    """Keep the diagnostic log within a fixed on-disk budget."""
+
     def __init__(self, path, segment_bytes=LOG_SEGMENT_BYTES, segments=LOG_SEGMENTS):
         self.path = Path(path)
         self.segment_bytes = segment_bytes
         self.segments = segments
+        self.total_bytes = segment_bytes * segments
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path.parent.chmod(0o700)
+        try:
+            self._trim()
+        except OSError:
+            pass
+
+    def _trim(self):
+        """Drop the oldest segments when an older version left an oversized log."""
+        known = []
+        total = 0
+        for path in [self.path] + [self.path.with_name(self.path.name + "." + str(number))
+                                   for number in range(1, self.segments + 1)]:
+            try:
+                total += path.stat().st_size
+            except OSError:
+                continue
+            known.append(path)
+        for path in reversed(known):
+            if total <= self.total_bytes:
+                break
+            try:
+                size = path.stat().st_size
+                path.unlink()
+            except OSError:
+                continue
+            total -= size
 
     def _rotate(self):
         for number in range(self.segments - 1, 0, -1):
@@ -6884,11 +6921,22 @@ class RotatingLog:
         except OSError:
             lock = None
         try:
-            if self.path.exists() and self.path.stat().st_size + len(data) > self.segment_bytes:
-                self._rotate()
-            with self.path.open("ab") as stream:
-                stream.write(data)
-            self.path.chmod(0o600)
+            while data:
+                try:
+                    current = self.path.stat().st_size
+                except OSError:
+                    current = 0
+                if current and current + len(data) > self.segment_bytes:
+                    self._rotate()
+                    current = 0
+                room = max(0, self.segment_bytes - current)
+                chunk, data = data[:room], data[room:]
+                with self.path.open("ab") as stream:
+                    stream.write(chunk)
+                self.path.chmod(0o600)
+                if data:
+                    self._rotate()
+            self._trim()
         except OSError:
             pass
         finally:
@@ -7721,6 +7769,13 @@ def home_backup_lock():
     except OSError as exc:
         raise ConfigError(f"Cannot open the full /home backup lock: {exc}") from None
     with os.fdopen(fd, "a") as lock:
+        if os.geteuid() == 0:
+            try:
+                owner_uid = int(os.environ["SUDO_UID"])
+                owner_gid = int(os.environ.get("SUDO_GID") or pwd.getpwuid(owner_uid).pw_gid)
+                os.fchown(lock.fileno(), owner_uid, owner_gid)
+            except (KeyError, OSError, ValueError):
+                pass
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -7729,6 +7784,55 @@ def home_backup_lock():
             yield
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _looks_like_staging(path):
+    """Accept only the layout the native capture core may leave behind."""
+    try:
+        entries = list(os.scandir(path))
+    except OSError:
+        return False
+    for entry in entries:
+        if entry.name in (".incoming", "objects", "incoming"):
+            if not entry.is_dir(follow_symlinks=False):
+                return False
+            continue
+        if not re.fullmatch(r"[0-9a-fA-F]{2}", entry.name):
+            return False
+        if not entry.is_dir(follow_symlinks=False):
+            return False
+    return True
+
+
+def cleanup_stale_staging():
+    """Remove a disposable stage tree left by an interrupted full /home capture.
+
+    The capture worker holds the same lock for its whole run, so this can never
+    race an active stage. It is best effort: releases before shard directories
+    were handed to the owner can still leave root-owned remnants, which stay
+    until the next privileged capture clears them.
+    """
+    stage = KIT / "staging"
+    try:
+        if not stage.is_symlink() and not stage.exists():
+            return False
+    except OSError:
+        return False
+    try:
+        with home_backup_lock():
+            if not stage.is_symlink() and not stage.exists():
+                return False
+            if not stage.is_symlink() and stage.is_dir():
+                if os.path.ismount(stage):
+                    raise ConfigError("staging is a mount point")
+                if not _looks_like_staging(stage):
+                    raise ConfigError("staging has an unrecognized layout")
+            remove_staging()
+    except (ConfigError, OSError) as exc:
+        print(f"Skipped stale full /home staging cleanup: {exc}", file=sys.stderr)
+        return False
+    _status_history("cleaned", "Removed stale full /home staging")
+    return True
 
 
 def root_home_backup(workspace, run_id=None):
@@ -8246,6 +8350,8 @@ def run_tray():
         _EXIT_CODE = 1
         return 1
     _setup_logging()
+    threading.Thread(target=cleanup_stale_staging, name="staging-cleanup",
+                     daemon=True).start()
     import ctypes
     import gi
     gi.require_version("Gtk", "3.0")

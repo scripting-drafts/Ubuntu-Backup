@@ -1,8 +1,13 @@
-ubuntu-backup (1.3.32) jammy; urgency=medium
+ubuntu-backup (1.3.33) jammy; urgency=medium
 
-  * Maintenance release to align package tracking with the Release Board.
+  * Bound the diagnostic log to 16 MiB total with 4 MiB rotating segments.
+  * Exclude runtime data trees from configuration capture and report the
+    configured size limit instead of a stale 1 GiB message.
+  * Clean stale full /home staging when the tray starts and hand staged shard
+    directories to the backup owner so interrupted captures cannot strand
+    root-owned data.
 
- -- Gerard Sala <creative.gsp@gmail.com>  Sun, 22 Nov 2026 12:00:00 +0100
+ -- Gerard Sala <creative.gsp@gmail.com>  Tue, 01 Dec 2026 12:00:00 +0100
 
 ubuntu-backup (1.3.31) jammy; urgency=medium
 

@@ -50,6 +50,15 @@ class BoundedTraceTests(unittest.TestCase):
             self.assertEqual(len(segments), 3)
             self.assertLessEqual(sum(path.stat().st_size for path in segments), 300)
 
+    def test_existing_oversized_log_is_trimmed_to_the_budget(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            path = Path(directory) / "test.log"
+            path.write_bytes(b"x" * 1000)
+            log = backup.RotatingLog(path, segment_bytes=100, segments=3)
+            log.write("new entry\n")
+            segments = list(Path(directory).glob("test.log*"))
+            self.assertLessEqual(sum(item.stat().st_size for item in segments), 300)
+
 
 class WorkspaceDefaultTests(unittest.TestCase):
     def test_preferred_workspace_prefers_canonical_layout(self):
@@ -281,6 +290,89 @@ class StagingCleanupTests(unittest.TestCase):
             finally:
                 backup.KIT = saved
 
+    def test_cleanup_stale_staging_removes_an_unlocked_tree(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            base = Path(directory)
+            saved = backup.KIT
+            backup.KIT = base
+            try:
+                stage = base / "staging"
+                (stage / "ab").mkdir(parents=True)
+                (stage / "ab" / "object").write_text("data")
+                self.assertTrue(backup.cleanup_stale_staging())
+                self.assertFalse(stage.exists())
+                self.assertIn("Removed stale full /home staging",
+                              (base / "history.txt").read_text())
+            finally:
+                backup.KIT = saved
+
+    def test_cleanup_stale_staging_skips_an_active_capture(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            base = Path(directory)
+            saved = backup.KIT
+            backup.KIT = base
+            try:
+                stage = base / "staging"
+                stage.mkdir()
+                (stage / "object").write_text("data")
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    with backup.home_backup_lock():
+                        self.assertFalse(backup.cleanup_stale_staging())
+                self.assertTrue((stage / "object").is_file())
+                self.assertIn("already running", stderr.getvalue())
+            finally:
+                backup.KIT = saved
+
+    def test_cleanup_stale_staging_is_a_noop_without_staging(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            base = Path(directory)
+            saved = backup.KIT
+            backup.KIT = base
+            try:
+                self.assertFalse(backup.cleanup_stale_staging())
+                self.assertFalse((base / ".home.lock").exists())
+            finally:
+                backup.KIT = saved
+
+    def test_cleanup_stale_staging_preserves_unreadable_remnants(self):
+        if os.geteuid() == 0:
+            self.skipTest("root can remove unreadable directories")
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            base = Path(directory)
+            saved = backup.KIT
+            backup.KIT = base
+            blocked = base / "staging" / "aa"
+            blocked.mkdir(parents=True)
+            blocked.chmod(0)
+            try:
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    self.assertFalse(backup.cleanup_stale_staging())
+                self.assertTrue(blocked.exists())
+                self.assertIn("Skipped stale full /home staging cleanup", stderr.getvalue())
+            finally:
+                blocked.chmod(0o700)
+                backup.KIT = saved
+
+    def test_cleanup_stale_staging_refuses_an_unrecognized_layout(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            base = Path(directory)
+            saved = backup.KIT
+            backup.KIT = base
+            try:
+                stage = base / "staging"
+                stage.mkdir()
+                keep = stage / "important.txt"
+                keep.write_text("keep\n")
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    self.assertFalse(backup.cleanup_stale_staging())
+                self.assertTrue(keep.is_file())
+                self.assertIn("unrecognized layout", stderr.getvalue())
+            finally:
+                backup.KIT = saved
+
 
 class DevelopmentOrderTests(unittest.TestCase):
     def _capture(self, directory):
@@ -370,6 +462,34 @@ class OversizedConfigTests(unittest.TestCase):
     def test_development_capture_excludes_toolchain_directories(self):
         self.assertTrue(any("toolchain" in pattern
                             for pattern in backup.development_exclusions()))
+
+    def test_runtime_data_directories_are_excluded_from_configuration_capture(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            base = Path(directory)
+            for relative in ("QA-Sentinels/triage/trace.txt",
+                             "QA-Dashboard/dist-logs/build.zip",
+                             "QA-Sentinels/evidence/case.txt",
+                             "QA-Sentinels/var/keyring.log"):
+                source = base / relative
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text("runtime data\n")
+                destination = base / "snapshot" / relative
+                report = {"warnings": [], "symlinks_not_followed": [], "bytes_captured": 0}
+                backup.copy_selection(source, destination, relative,
+                                      {"coverage": "system-wide-configuration", "exclude": []},
+                                      report)
+                self.assertFalse(destination.exists(), relative)
+                self.assertEqual(report["excluded_cache_data"], [str(source)])
+
+    def test_config_size_limit_reports_the_actual_limit(self):
+        saved = backup.MAX_TOTAL
+        backup.MAX_TOTAL = 2 * 1024 ** 3
+        try:
+            message = str(backup.config_limit_error("/home/example/large.dat"))
+        finally:
+            backup.MAX_TOTAL = saved
+        self.assertIn("2 GiB safety limit", message)
+        self.assertIn("/home/example/large.dat", message)
 
 
 class UnreadableHomeTests(unittest.TestCase):

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.3.33 - 2026-12-01
+- Bound the diagnostic log to 16 MiB total using rotating 4 MiB segments.
+- Exclude runtime data trees such as `triage`, `evidence`, `dist-logs`,
+  test results and `var` from configuration capture.
+- Report the configured configuration size limit instead of a stale 1 GiB
+  message.
+- Remove stale full `/home` staging when the tray starts; staged shard
+  directories belong to the backup owner, so a killed capture cannot strand
+  root-owned data.
+
 ## v1.3.32 - 2026-11-22
 - Maintenance release to align package tracking with the Release Board.
 
